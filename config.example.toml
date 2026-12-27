@@ -7,8 +7,10 @@
 # =============================================================================
 # Log level: DEBUG, INFO, WARNING, or ERROR.
 log_level = "DEBUG"
-# Use 127.0.0.1 for local-only access. 0.0.0.0 listens on all network interfaces.
-listen_host = "0.0.0.0"
+# 127.0.0.1 accepts connections from this computer only. 0.0.0.0 listens on all
+# network interfaces; set app.api_key first. MPT_LISTEN_HOST overrides this value,
+# and the Docker Compose files use it.
+listen_host = "127.0.0.1"
 listen_port = 8080
 
 [diagnostics]
@@ -50,6 +52,13 @@ openai_chatgpt_timeout = ""
 # 任务产物下载同样需要该请求头；浏览器地址栏无法附加自定义请求头，启用鉴权后
 # 应由 API 客户端携带请求头下载。
 api_key = ""
+# Domain names the API answers to while api_key is empty, for example
+# ["mpt.example.com"]. IP addresses, localhost, single-label names such as a
+# Docker service, .local and .internal names, and the host of "endpoint" always
+# work. Other names get 403, so that a web page cannot reach this API by pointing
+# its own domain at your computer. MPT_ALLOWED_HOSTS adds names, comma-separated.
+# 未配置 api_key 时允许访问 API 的域名；其他域名返回 403，防止 DNS 重绑定攻击。
+allowed_hosts = []
 
 # -----------------------------------------------------------------------------
 # General / 通用设置

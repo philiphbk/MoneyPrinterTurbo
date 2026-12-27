@@ -5,7 +5,7 @@ import sys
 import tempfile
 from concurrent.futures import Future
 from pathlib import Path
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import ANY, MagicMock, patch, PropertyMock
 from uuid import uuid4
 
 # add project root to python path
@@ -32,6 +32,10 @@ class TestTaskService(unittest.TestCase):
         # 影响后续恢复测试，同时不会触碰真正线程池中的生产任务。
         with tm._cross_post_registry_lock:
             tm._cross_post_futures.clear()
+        # The default source is Pexels, whose missing key now fails the preflight.
+        stock_key = patch.dict(tm.config.app, {"pexels_api_keys": ["test-key"]})
+        stock_key.start()
+        self.addCleanup(stock_key.stop)
 
     def tearDown(self):
         with tm._cross_post_registry_lock:
@@ -90,6 +94,7 @@ class TestTaskService(unittest.TestCase):
             paragraph_number=2,
             video_script_prompt="语气轻松",
             custom_system_prompt="Only write short narration.",
+            on_error=ANY,
         )
 
     def test_generate_final_videos_forwards_clip_speed_and_fit_mode(self):
@@ -882,6 +887,7 @@ class TestTaskService(unittest.TestCase):
             video_script="先城市，再地铁",
             amount=8,
             match_script_order=True,
+            on_error=ANY,
         )
 
     def test_start_stops_before_materials_when_term_provider_fails(self):

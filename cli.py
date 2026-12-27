@@ -254,19 +254,12 @@ def _require_useapi_audio_confirmation(
     if confirmed or stop_at in {"script", "terms"}:
         return
     from app.services import useapi_audio_billing as billing
-    from app.services.useapi_music import UseAPIMusicAccessError, model_choice
+    from app.services.useapi_music import UseAPIMusicAccessError
 
-    paid = []
-    if not (params.custom_audio_file or "").strip() and (
-        billing.voice_requires_confirmation(params.voice_name)
-    ):
-        paid.append(f"{billing.VOICE_LABELS[billing.voice_provider(params.voice_name)]} voices")
-    if stop_at == "video" and billing.uses_music(params):
-        try:
-            if billing.music_requires_confirmation():
-                paid.append(f"background music ({model_choice()})")
-        except UseAPIMusicAccessError as exc:
-            raise ValueError(str(exc)) from exc
+    try:
+        paid = billing.paid_audio(params, stop_at)
+    except UseAPIMusicAccessError as exc:
+        raise ValueError(str(exc)) from exc
     if paid:
         raise ValueError(
             "--confirm-useapi-charge is required for useapi.net " + " and ".join(paid)

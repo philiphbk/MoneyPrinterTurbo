@@ -32,10 +32,13 @@ from app.models.schema import (
     VideoMaterialUploadResponse,
     VideoMaterialRetrieveResponse
 )
+from app.providers.material.registry import MATERIAL_PROVIDERS
 from app.services import bgm as bgm_service
 from app.services import material_upload as material_upload_service
 from app.services import state as sm
 from app.services import task as tm
+from app.services import useapi, useapi_audio_billing
+from app.services.useapi_music import UseAPIMusicAccessError
 from app.utils import file_security, utils
 
 # 统一在 V1 视频路由入口执行鉴权。verify_token 会在 api_key 为空时
@@ -109,6 +112,7 @@ def _public_task_data(task: dict) -> dict:
     """复制任务状态并移除仅用于服务端进程协调的内部字段。"""
     public_task = dict(task)
     public_task.pop("cross_post_owner", None)
+    public_task.pop("cross_post_heartbeat", None)
     return public_task
 
 
@@ -139,6 +143,18 @@ def _task_file_to_uri(file: str, endpoint: str, task_dir: str, request_id: str) 
     return f"/{uri_path}"
 
 
+def _public_material(file: str, endpoint: str, task_dir: str, request_id: str) -> str:
+    """Link a task-local material; name a cached one without its server path."""
+    if not isinstance(file, str) or file.startswith(("http://", "https://")):
+        return file
+    try:
+        file_security.resolve_path_within_directory(task_dir, file)
+    except ValueError:
+        # Materials normally live in the shared cache, which is not served.
+        return file.replace("\\", "/").rsplit("/", 1)[-1]
+    return _task_file_to_uri(file, endpoint, task_dir, request_id)
+
+
 def _task_response_data(task: dict, endpoint: str, task_dir: str, request_id: str) -> dict:
     response_task = _public_task_data(task)
     for key in ("videos", "combined_videos"):
@@ -152,6 +168,11 @@ def _task_response_data(task: dict, endpoint: str, task_dir: str, request_id: st
             response_task[key] = _task_file_to_uri(
                 task[key], endpoint, task_dir, request_id
             )
+    if isinstance(task.get("materials"), list):
+        response_task["materials"] = [
+            _public_material(file, endpoint, task_dir, request_id)
+            for file in task["materials"]
+        ]
     return response_task
 
 
@@ -229,6 +250,35 @@ def create_audio(
     return create_task(request, body, stop_at="audio")
 
 
+def _require_charge_confirmation(
+    body: Union[TaskVideoRequest, SubtitleRequest, AudioRequest], stop_at: str
+) -> None:
+    """Refuse a request that would spend money the client did not agree to."""
+    if stop_at == "video":
+        spec = MATERIAL_PROVIDERS.get(body.video_source)
+        field = spec.charge_confirmation if spec else ""
+        if (
+            field
+            and not getattr(body, field)
+            # Only the Kling image models of useapi.net spend credits.
+            and (
+                body.video_source != "useapi_image"
+                or useapi.image_requires_confirmation()
+            )
+        ):
+            raise ValueError(f"{field} must be true with video_source={body.video_source}")
+
+    if not body.confirm_useapi_charge:
+        try:
+            paid = useapi_audio_billing.paid_audio(body, stop_at)
+        except UseAPIMusicAccessError as exc:
+            raise ValueError(str(exc)) from exc
+        if paid:
+            raise ValueError(
+                "confirm_useapi_charge must be true for useapi.net " + " and ".join(paid)
+            )
+
+
 def create_task(
     request: Request,
     body: Union[TaskVideoRequest, SubtitleRequest, AudioRequest],
@@ -237,98 +287,7 @@ def create_task(
     task_id = utils.get_uuid()
     request_id = base.get_task_id(request)
     try:
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "aigei"
-            and not body.confirm_aigei_charge
-        ):
-            raise ValueError("confirm_aigei_charge must be true with video_source=aigei")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "clipcloud_image"
-            and not body.confirm_clipcloud_charge
-        ):
-            raise ValueError(
-                "confirm_clipcloud_charge must be true with video_source=clipcloud_image"
-            )
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "modelflare"
-            and not body.confirm_modelflare_charge
-        ):
-            raise ValueError("confirm_modelflare_charge must be true with video_source=modelflare")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "hiapi"
-            and not body.confirm_hiapi_charge
-        ):
-            raise ValueError("confirm_hiapi_charge must be true with video_source=hiapi")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "hotapi"
-            and not body.confirm_hotapi_charge
-        ):
-            raise ValueError("confirm_hotapi_charge must be true with video_source=hotapi")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "yir"
-            and not body.confirm_yir_charge
-        ):
-            raise ValueError("confirm_yir_charge must be true with video_source=yir")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "pixelrouter"
-            and not body.confirm_pixelrouter_charge
-        ):
-            raise ValueError("confirm_pixelrouter_charge must be true with video_source=pixelrouter")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "martllm"
-            and not body.confirm_martllm_charge
-        ):
-            raise ValueError("confirm_martllm_charge must be true with video_source=martllm")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "imagineart"
-            and not body.confirm_imagineart_charge
-        ):
-            raise ValueError(
-                "confirm_imagineart_charge must be true with video_source=imagineart"
-            )
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "loopling"
-            and not body.confirm_loopling_charge
-        ):
-            raise ValueError("confirm_loopling_charge must be true with video_source=loopling")
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "beatapi"
-            and not body.confirm_beatapi_charge
-        ):
-            raise ValueError(
-                "confirm_beatapi_charge must be true with video_source=beatapi"
-            )
-        if (
-            stop_at == "video"
-            and isinstance(body, TaskVideoRequest)
-            and body.video_source == "studiorouter"
-            and not body.confirm_studiorouter_charge
-        ):
-            raise ValueError(
-                "confirm_studiorouter_charge must be true with video_source=studiorouter"
-            )
+        _require_charge_confirmation(body, stop_at)
         if (
             stop_at == "video"
             and isinstance(body, TaskVideoRequest)

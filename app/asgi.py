@@ -1,5 +1,6 @@
 """Application implementation - ASGI."""
 
+import ipaddress
 import math
 import os
 from contextlib import asynccontextmanager
@@ -50,13 +51,19 @@ async def application_lifespan(_: FastAPI):
     from app.controllers.v1 import video as video_controller
 
     redis_task_manager = None
+    stop_cross_post_recovery = None
     if isinstance(video_controller.task_manager, RedisTaskManager):
         redis_task_manager = video_controller.task_manager
         redis_task_manager.resume_queued_tasks()
         redis_task_manager.start_queue_dispatcher()
+        # The pass above skips a task whose owner's heartbeat is still fresh,
+        # which it is right after a container was replaced. Keep looking.
+        stop_cross_post_recovery = task_service.start_cross_post_recovery()
     try:
         yield
     finally:
+        if stop_cross_post_recovery is not None:
+            stop_cross_post_recovery()
         if redis_task_manager is not None:
             redis_task_manager.stop_queue_dispatcher()
         logger.info("shutdown event")
@@ -234,12 +241,77 @@ def is_browser_origin_allowed(
     return origin == request_origin
 
 
+def _host_name(authority: str) -> str | None:
+    """Return the lowercase host of a ``Host`` value, or None if it is malformed."""
+    try:
+        host = urlsplit(f"//{authority.strip()}").hostname
+    except ValueError:
+        return None
+    return host.rstrip(".") if host else None
+
+
+def _configured_hosts() -> set[str]:
+    configured = config.app.get("allowed_hosts") or []
+    if isinstance(configured, str):
+        configured = configured.split(",")
+    names = [*configured, *os.getenv("MPT_ALLOWED_HOSTS", "").split(",")]
+    hosts = {_host_name(name) for name in names if isinstance(name, str)}
+    try:
+        hosts.add(urlsplit(str(config.app.get("endpoint") or "")).hostname)
+    except ValueError:
+        pass
+    return {host for host in hosts if host}
+
+
+def is_request_host_allowed(request: Request) -> bool:
+    """Reject public domain names that nobody configured (DNS rebinding).
+
+    A web page can point its own domain at 127.0.0.1. The browser then treats
+    this API as the page's own origin, so neither CORS nor the Origin check
+    applies, and only the Host header still shows the foreign name. Names that
+    public DNS cannot serve are safe, and so is every name once an API key is
+    required, because the page does not know the key.
+    """
+    if config.app.get("api_key", "") not in (None, ""):
+        return True
+    authority = request.headers.get("host")
+    if not authority:
+        # Browsers always send Host.
+        return True
+    host = _host_name(authority)
+    if host is None:
+        return False
+    if "." not in host or host.endswith((".localhost", ".local", ".internal")):
+        return True
+    try:
+        ipaddress.ip_address(host)
+        return True
+    except ValueError:
+        return host in _configured_hosts()
+
+
 def configure_browser_access(instance: FastAPI, allowed_origins: list[str]) -> None:
     """同时配置服务端 Origin 防护与浏览器 CORS 响应策略。"""
 
     @instance.middleware("http")
     async def reject_untrusted_browser_origin(request: Request, call_next):
         """主动拒绝不可信浏览器来源，覆盖无需 CORS 预检的简单请求。"""
+
+        if not is_request_host_allowed(request):
+            logger.warning(
+                f"blocked unknown request host: method={request.method}, "
+                f"path={request.url.path}, host={request.headers.get('host')!r}"
+            )
+            return JSONResponse(
+                status_code=403,
+                content=utils.get_response(
+                    status=403,
+                    message=(
+                        "request host is not allowed; add it to app.allowed_hosts "
+                        "or configure app.api_key"
+                    ),
+                ),
+            )
 
         if not is_browser_origin_allowed(request, allowed_origins):
             origin = request.headers.get("origin", "")

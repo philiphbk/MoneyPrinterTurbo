@@ -245,7 +245,8 @@ class RedisTaskManager(TaskManager):
 
     def _next_queue_dispatch_delay(self) -> float:
         """Return when recovery should retry, preferring the next lease expiry."""
-        if self.queue_size() == 0:
+        # A limit of 0 pauses the queue: no slot will free up, so do not spin.
+        if self.max_concurrent_tasks <= 0 or self.queue_size() == 0:
             return _QUEUE_DISPATCH_RETRY_SECONDS
         earliest = self.redis_client.zrange(
             self.running_slots_key, 0, 0, withscores=True

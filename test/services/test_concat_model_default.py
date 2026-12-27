@@ -68,6 +68,7 @@ def test_nullable_api_mode_reaches_native_renderer_and_completes(tmp_path):
     audio = SimpleNamespace(duration=2.0, close=lambda: None)
     with (
         patch.object(tm.sm, "state", state),
+        patch.dict(tm.config.app, {"pexels_api_keys": ["test-key"]}),
         patch.object(tm.utils, "check_ffmpeg_ready", return_value=True),
         patch.object(tm.utils, "task_dir", return_value=str(tmp_path)),
         patch.object(tm, "generate_terms", return_value=["coffee"]),

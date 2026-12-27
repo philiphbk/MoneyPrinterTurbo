@@ -186,6 +186,14 @@ class VideoParams(BaseModel):
 DEFAULT_REQUEST_VOICE_NAME = "zh-CN-XiaoxiaoNeural-Female"
 
 
+# Limits for API requests only; the CLI and stored tasks keep VideoParams' own.
+# They sit far above usable values and stop one request from tying up a worker.
+MAX_REQUEST_SCRIPT_LENGTH = 100_000
+MAX_REQUEST_VOICE_RATE = 10
+MAX_REQUEST_FONT_SIZE = 500
+MAX_REQUEST_STROKE_WIDTH = 100
+
+
 def _default_null_request_voice(value: Any) -> Any:
     if value is None or (isinstance(value, str) and not value.strip()):
         return DEFAULT_REQUEST_VOICE_NAME
@@ -207,7 +215,22 @@ def _reject_blank_request_script(value: str) -> str:
 # the client sends and have no video_subject to write one from, so an empty or
 # whitespace-only script was queued and then failed the task with
 # "'AudioRequest' object has no attribute 'video_subject'".
-RequestScript = Annotated[str, AfterValidator(_reject_blank_request_script)]
+RequestScript = Annotated[
+    str,
+    Field(max_length=MAX_REQUEST_SCRIPT_LENGTH),
+    AfterValidator(_reject_blank_request_script),
+]
+
+UseAPIChargeConfirmation = Annotated[
+    StrictBool,
+    Field(
+        exclude=True,
+        description=(
+            "Allow useapi.net to spend credits on the videos, Kling images, "
+            "voices or background music of this request."
+        ),
+    ),
+]
 
 
 class SubtitleRequest(BaseModel):
@@ -215,7 +238,9 @@ class SubtitleRequest(BaseModel):
     video_language: Optional[str] = ""
     voice_name: RequestVoiceName = DEFAULT_REQUEST_VOICE_NAME
     voice_volume: Optional[float] = Field(default=1.0, allow_inf_nan=False)
-    voice_rate: Optional[float] = Field(default=1.2, allow_inf_nan=False)
+    voice_rate: Optional[float] = Field(
+        default=1.2, ge=0, le=MAX_REQUEST_VOICE_RATE, allow_inf_nan=False
+    )
     bgm_type: Optional[str] = "random"
     bgm_file: Optional[str] = ""
     bgm_volume: Optional[float] = Field(default=0.2, allow_inf_nan=False)
@@ -230,11 +255,14 @@ class SubtitleRequest(BaseModel):
     text_fore_color: Optional[str] = "#FFFFFF"
     text_background_color: Union[bool, str] = False
     rounded_subtitle_background: bool = False
-    font_size: int = Field(default=60, ge=1)
+    font_size: int = Field(default=60, ge=1, le=MAX_REQUEST_FONT_SIZE)
     stroke_color: Optional[str] = "#000000"
-    stroke_width: float = Field(default=1.5, ge=0, allow_inf_nan=False)
+    stroke_width: float = Field(
+        default=1.5, ge=0, le=MAX_REQUEST_STROKE_WIDTH, allow_inf_nan=False
+    )
     video_source: Optional[str] = "local"
     subtitle_enabled: Optional[bool] = True
+    confirm_useapi_charge: UseAPIChargeConfirmation = False
 
 
 class AudioRequest(BaseModel):
@@ -242,11 +270,14 @@ class AudioRequest(BaseModel):
     video_language: Optional[str] = ""
     voice_name: RequestVoiceName = DEFAULT_REQUEST_VOICE_NAME
     voice_volume: Optional[float] = Field(default=1.0, allow_inf_nan=False)
-    voice_rate: Optional[float] = Field(default=1.2, allow_inf_nan=False)
+    voice_rate: Optional[float] = Field(
+        default=1.2, ge=0, le=MAX_REQUEST_VOICE_RATE, allow_inf_nan=False
+    )
     bgm_type: Optional[str] = "random"
     bgm_file: Optional[str] = ""
     bgm_volume: Optional[float] = Field(default=0.2, allow_inf_nan=False)
     video_source: Optional[str] = "local"
+    confirm_useapi_charge: UseAPIChargeConfirmation = False
 
 
 class VideoScriptParams:
@@ -307,11 +338,55 @@ class TaskVideoRequest(VideoParams, BaseModel):
     video_count: int = Field(default=1, ge=1, le=5)
     video_clip_duration: int = Field(default=5, ge=1, le=15)
     n_threads: Optional[int] = Field(default=2, ge=1, le=16)
+    video_script: str = Field(default="", max_length=MAX_REQUEST_SCRIPT_LENGTH)
+    voice_rate: Optional[float] = Field(
+        default=1.0, ge=0, le=MAX_REQUEST_VOICE_RATE, allow_inf_nan=False
+    )
+    font_size: int = Field(default=60, ge=1, le=MAX_REQUEST_FONT_SIZE)
+    stroke_width: float = Field(
+        default=1.5, ge=0, le=MAX_REQUEST_STROKE_WIDTH, allow_inf_nan=False
+    )
     confirm_aigei_charge: StrictBool = Field(
         default=False,
         exclude=True,
         description="Allow Aigei to charge copper coins for this task's video downloads.",
     )
+    confirm_wavespeed_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow WaveSpeed to create paid video generation tasks for this request.",
+    )
+    confirm_seedance_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow Volcano Engine Seedance to create paid video generation tasks for this request.",
+    )
+    confirm_ofox_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow OFox to create paid video generation tasks for this request.",
+    )
+    confirm_metaso_minimax_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow Metaso MiniMax to create paid video generation tasks for this request.",
+    )
+    confirm_muapi_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow MuAPI to create paid video generation tasks for this request.",
+    )
+    confirm_infistar_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow Infistar to create paid video generation tasks for this request.",
+    )
+    confirm_jalapeno_charge: StrictBool = Field(
+        default=False,
+        exclude=True,
+        description="Allow Jalapeno Cloud to create paid video generation tasks for this request.",
+    )
+    confirm_useapi_charge: UseAPIChargeConfirmation = False
     confirm_clipcloud_charge: StrictBool = Field(
         default=False,
         exclude=True,

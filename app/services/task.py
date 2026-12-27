@@ -20,7 +20,7 @@ from app.models import const
 from app.models.schema import VideoConcatMode, VideoParams
 from app.providers.material import image, wavespeed
 from app.providers.material.common import normalize_api_keys
-from app.providers.material.registry import SUPPORTED_VIDEO_SOURCES
+from app.providers.material.registry import MATERIAL_PROVIDERS, SUPPORTED_VIDEO_SOURCES
 from app.providers.tts.voices import parse_voice_name
 from app.services import bgm as bgm_service
 from app.services import (
@@ -83,6 +83,7 @@ _cross_post_max_pending_tasks = max(
 _cross_post_slots = threading.BoundedSemaphore(_cross_post_max_pending_tasks)
 _cross_post_registry_lock = threading.RLock()
 _cross_post_futures: dict[str, Future] = {}
+_cross_post_heartbeat_running = False
 _cross_post_process_owner = f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex}"
 _ACTIVE_CROSS_POST_STATES = {
     const.CROSS_POST_STATE_PENDING,
@@ -93,6 +94,11 @@ _CROSS_POST_STATE_RETRY_DELAY_SECONDS = 0.1
 _TASK_FAILURE_STATE_WRITE_ATTEMPTS = 3
 _TASK_FAILURE_STATE_RETRY_DELAY_SECONDS = 0.1
 _TASK_DIRECTORY_PROBE_SECONDS = 0.5
+_MAX_LLM_CAUSE_LENGTH = 500
+_CROSS_POST_HEARTBEAT_SECONDS = 30.0
+_CROSS_POST_LEASE_SECONDS = 180.0
+# Tasks stored before heartbeats existed only tell when the video was finished.
+_CROSS_POST_LEGACY_LEASE_SECONDS = 24 * 60 * 60.0
 _LOOMLOOM_STATE_WRITE_ATTEMPTS = 3
 _LOOMLOOM_STATE_RETRY_DELAY_SECONDS = 0.1
 _INTERRUPTED_CROSS_POST_ERROR = (
@@ -270,16 +276,73 @@ def is_task_busy(task: dict | None) -> bool:
     # 视频生成和跨平台发布都可能继续读取任务目录。统一视为忙碌状态，
     # 可以避免 API 与 WebUI 分别维护规则后出现一个允许删除、另一个禁止
     # 删除的不一致行为。
-    return (
-        state == const.TASK_STATE_PROCESSING
-        or task.get("cross_post_state") in _ACTIVE_CROSS_POST_STATES
+    return state == const.TASK_STATE_PROCESSING or (
+        task.get("cross_post_state") in _ACTIVE_CROSS_POST_STATES
+        and not _is_cross_post_lease_expired(task)
     )
+
+
+def _is_cross_post_lease_expired(task: dict) -> bool:
+    """Whether the process that published this task stopped renewing it.
+
+    A process on another host cannot be probed, and a replaced container never
+    comes back under its old host name. Its last heartbeat is the only sign.
+    """
+    if _is_cross_post_active_in_process(str(task.get("task_id") or "")):
+        return False
+    heartbeat = task.get("cross_post_heartbeat")
+    lease = _CROSS_POST_LEASE_SECONDS
+    if heartbeat is None:
+        heartbeat = task.get("generation_finished_at")
+        lease = _CROSS_POST_LEGACY_LEASE_SECONDS
+    if isinstance(heartbeat, bool) or not isinstance(heartbeat, (int, float)):
+        return False
+    return time.time() - heartbeat > lease
+
+
+def _renew_cross_posts() -> None:
+    """Renew every publishing job of this process until none is left."""
+    global _cross_post_heartbeat_running
+    while True:
+        time.sleep(_CROSS_POST_HEARTBEAT_SECONDS)
+        with _cross_post_registry_lock:
+            task_ids = list(_cross_post_futures)
+            if not task_ids:
+                _cross_post_heartbeat_running = False
+                return
+        for task_id in task_ids:
+            try:
+                sm.state.patch_task(task_id, cross_post_heartbeat=time.time())
+            except Exception as exc:
+                # The next beat can still arrive before the lease runs out.
+                logger.warning(
+                    f"failed to renew cross-post, task_id: {task_id}, error: {exc}"
+                )
+
+
+def start_cross_post_recovery():
+    """Recover abandoned publishing jobs in the background; returns a stop function."""
+    stop = threading.Event()
+
+    def run():
+        while not stop.wait(_CROSS_POST_LEASE_SECONDS):
+            recover_interrupted_cross_posts()
+
+    threading.Thread(target=run, name="mpt-cross-post-recovery", daemon=True).start()
+    return stop.set
 
 
 def _register_cross_post_future(task_id: str, future: Future) -> None:
     """登记当前进程持有的发布 Future，供启动恢复和测试判断真实运行状态。"""
+    global _cross_post_heartbeat_running
     with _cross_post_registry_lock:
         _cross_post_futures[task_id] = future
+        if _cross_post_heartbeat_running:
+            return
+        threading.Thread(
+            target=_renew_cross_posts, name="mpt-cross-post-heartbeat", daemon=True
+        ).start()
+        _cross_post_heartbeat_running = True
 
 
 def _unregister_cross_post_future(task_id: str, future: Future | None = None) -> None:
@@ -494,9 +557,16 @@ def _stage_progress_reporter(task_id: str, stage_start: float, stage_end: float)
     return report
 
 
+def _with_llm_cause(message: str, causes: list[str]) -> str:
+    """Append the last provider error, which llm.py already cleared of credentials."""
+    cause = causes[-1].strip() if causes else ""
+    return f"{message}: {cause[:_MAX_LLM_CAUSE_LENGTH]}" if cause else message
+
+
 def generate_script(task_id, params):
     logger.info("\n\n## generating video script")
     video_script = params.video_script.strip()
+    causes = []
     if not video_script:
         video_script = llm.generate_script(
             video_subject=params.video_subject,
@@ -504,12 +574,15 @@ def generate_script(task_id, params):
             paragraph_number=params.paragraph_number,
             video_script_prompt=params.video_script_prompt,
             custom_system_prompt=params.custom_system_prompt,
+            on_error=causes.append,
         )
     else:
         logger.debug(f"video script: \n{video_script}")
 
     if not video_script:
-        _mark_task_failed(task_id, "script", "failed to generate video script")
+        _mark_task_failed(
+            task_id, "script", _with_llm_cause("failed to generate video script", causes)
+        )
         return None
 
     return video_script
@@ -518,6 +591,7 @@ def generate_script(task_id, params):
 def generate_terms(task_id, params, video_script):
     logger.info("\n\n## generating video terms")
     video_terms = params.video_terms
+    causes = []
     if not video_terms:
         # 开启素材按文案顺序匹配后，关键词本身也必须按脚本叙事顺序生成；
         # 否则后续即使顺序下载和顺序拼接，也只能复用一组全局主题词，
@@ -527,6 +601,7 @@ def generate_terms(task_id, params, video_script):
             video_script=utils.remove_pause_tags(video_script),
             amount=8 if params.match_materials_to_script else 5,
             match_script_order=params.match_materials_to_script,
+            on_error=causes.append,
         )
     else:
         # Delimiter-only input must not reach paid reranking or material search.
@@ -544,7 +619,7 @@ def generate_terms(task_id, params, video_script):
         _mark_task_failed(
             task_id,
             "terms",
-            "failed to generate video search terms",
+            _with_llm_cause("failed to generate video search terms", causes),
         )
         return None
 
@@ -1505,7 +1580,10 @@ def recover_interrupted_cross_posts(page_size: int = 100) -> int | None:
                 not task
                 or task.get("cross_post_state") not in _ACTIVE_CROSS_POST_STATES
                 or _is_cross_post_active_in_process(task_id)
-                or _is_cross_post_owner_alive(task.get("cross_post_owner"))
+                or (
+                    _is_cross_post_owner_alive(task.get("cross_post_owner"))
+                    and not _is_cross_post_lease_expired(task)
+                )
             ):
                 continue
 
@@ -1545,6 +1623,7 @@ def _run_cross_post(
             cross_post_state=const.CROSS_POST_STATE_PROCESSING,
             cross_post_error=None,
             cross_post_owner=_cross_post_process_owner,
+            cross_post_heartbeat=time.time(),
         )
         if state_updated is not True:
             # False 表示任务已删除，None 表示状态后端暂时不可用。两种情况都
@@ -2094,6 +2173,21 @@ def _run_pipeline(
             "in config.toml to a working ffmpeg executable",
         )
 
+    # A missing stock key would otherwise only show after the script and narration.
+    provider = MATERIAL_PROVIDERS[params.video_source] if stop_at in {"materials", "video"} else None
+    if (
+        provider is not None
+        and provider.group == "stock_video"
+        and provider.key_list_field
+        and not normalize_api_keys(config.app.get(provider.key_list_field))
+    ):
+        return _mark_task_failed(
+            task_id,
+            "preflight",
+            f"{provider.default_label} requires an API key; set "
+            f"{provider.key_list_field} in config.toml",
+        )
+
     # 1. Generate script
     generation_progress.stage("script")
     video_script = generate_script(task_id, params)
@@ -2332,6 +2426,7 @@ def _run_pipeline(
         "cross_post_results": None,
         "cross_post_error": None,
         "cross_post_owner": _cross_post_process_owner if should_cross_post else None,
+        "cross_post_heartbeat": time.time() if should_cross_post else None,
         "warnings": generation_warnings or None,
     }
     sm.state.update_task(
