@@ -38,5 +38,8 @@ services:
       - "127.0.0.1:8080:8080"
     command: [ "python3", "main.py" ]
     volumes: *common-volumes
-    environment: *common-environment
+    environment:
+      <<: *common-environment
+      # The container must listen on all interfaces; the port above stays local.
+      MPT_LISTEN_HOST: "0.0.0.0"
     restart: always

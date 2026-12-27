@@ -582,6 +582,13 @@ If you have already activated the virtual environment manually, you can still ru
 python main.py
 ```
 
+The API only accepts connections from this computer by default. To reach it from other devices,
+set `api_key` and `listen_host = "0.0.0.0"` in `config.toml`. Without an `api_key`, a request made
+through a domain name is refused unless that name is listed in `allowed_hosts`.
+
+Paid material sources and paid useapi.net voices or music need the matching `confirm_*_charge: true`
+field in the request, as on the command line.
+
 #### ④ Pure CLI Mode (No Browser) ⌨️
 
 If you cannot use a browser or port forwarding, generate videos directly from the

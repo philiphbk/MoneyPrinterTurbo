@@ -418,6 +418,9 @@ class TestRedisTaskManager(unittest.TestCase):
                     tempfile.TemporaryDirectory() as storage_dir,
                     patch("app.utils.utils.storage_dir", return_value=storage_dir),
                     patch.object(task_service.sm, "state", MemoryState()),
+                    patch.dict(
+                        task_service.config.app, {"pexels_api_keys": ["test-key"]}
+                    ),
                     patch.object(
                         task_service.utils, "check_ffmpeg_ready", return_value=True
                     ),

@@ -41,6 +41,19 @@ def music_requires_confirmation(settings=None):
     return useapi_music.model_choice(settings) not in FREE_MUSIC_MODELS
 
 
+def paid_audio(params, stop_at, settings=None):
+    """Name the paid useapi.net audio that a run up to ``stop_at`` generates."""
+    if stop_at in {"script", "terms"}:
+        return []
+    paid = []
+    custom_audio = (getattr(params, "custom_audio_file", None) or "").strip()
+    if not custom_audio and voice_requires_confirmation(params.voice_name):
+        paid.append(f"{VOICE_LABELS[voice_provider(params.voice_name)]} voices")
+    if stop_at == "video" and uses_music(params) and music_requires_confirmation(settings):
+        paid.append(f"background music ({useapi_music.model_choice(settings)})")
+    return paid
+
+
 def charge_signature(params, settings=None):
     """Digest of the account and music model the task was submitted with.
 

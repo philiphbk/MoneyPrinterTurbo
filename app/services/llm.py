@@ -3,7 +3,7 @@ import logging
 import re
 import unicodedata
 from time import perf_counter
-from typing import List, Literal
+from typing import Callable, List, Literal
 
 from loguru import logger
 from openai import APIStatusError
@@ -372,7 +372,9 @@ def generate_script(
     video_script_prompt: str = "",
     custom_system_prompt: str = "",
     app_config=None,
+    on_error: Callable[[str], None] | None = None,
 ) -> str:
+    """Return the script, or "" on failure; ``on_error`` gets each failure's cause."""
     paragraph_number = _normalize_script_paragraph_number(paragraph_number)
     video_script_prompt = _limit_script_text(
         video_script_prompt, MAX_SCRIPT_PROMPT_LENGTH, "video_script_prompt"
@@ -448,6 +450,8 @@ def generate_script(
                 response = _generate_response(prompt=prompt, app_config=app_config)
             if isinstance(response, _NonRetryableLLMFailure):
                 logger.error(f"failed to generate script: {response}")
+                if on_error is not None:
+                    on_error(response.removeprefix("Error: "))
                 return ""
             if isinstance(response, str) and response.startswith("Error: "):
                 # _generate_response returns provider failures as text. Passing
@@ -468,6 +472,8 @@ def generate_script(
                 break
         except Exception as e:
             logger.error(f"failed to generate script: {e}")
+            if on_error is not None:
+                on_error(str(e).removeprefix("Error: "))
 
         if i < _max_retries - 1:
             logger.warning(f"failed to generate video script, trying again... {i + 1}")
@@ -517,6 +523,7 @@ def generate_terms(
     *,
     keyword_language: Literal["en", "zh"] = "en",
     split_commas: bool = False,
+    on_error: Callable[[str], None] | None = None,
 ) -> List[str]:
     """Split English terms for comma-separated fields only; list entries can be paid prompts."""
     video_script = utils.remove_pause_tags(video_script or "").strip()
@@ -624,6 +631,8 @@ def generate_terms(
                 # 素材下载循环还会按字符遍历错误文案，产生无意义的外部请求。
                 # 这里统一返回空列表，让任务编排层在真实故障位置立即结束任务。
                 logger.error(f"failed to generate video terms: {response}")
+                if on_error is not None:
+                    on_error(response.removeprefix("Error: "))
                 return []
             search_terms = json.loads(_strip_code_fence(response))
         except Exception as e:

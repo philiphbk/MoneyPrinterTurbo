@@ -581,6 +581,11 @@ uv run python main.py
 python main.py
 ```
 
+API 默认只接受本机连接。如需从其他设备访问，请在 `config.toml` 中设置 `api_key` 和
+`listen_host = "0.0.0.0"`。未设置 `api_key` 时，通过域名发来的请求会被拒绝，除非该域名已写入 `allowed_hosts`。
+
+使用付费素材源，或 useapi.net 的付费配音与配乐时，请求中必须带上对应的 `confirm_*_charge: true` 字段，与命令行一致。
+
 #### ④ 纯命令行方式（无浏览器）⌨️
 
 如果你无法使用浏览器或端口转发，可以直接在命令行生成视频。最简单的完整视频生成命令如下：

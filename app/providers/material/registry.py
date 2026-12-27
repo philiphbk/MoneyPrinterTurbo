@@ -12,15 +12,21 @@ class MaterialProviderSpec:
     label_key: str = ""
     cli_supported: bool = True
     featured: bool = False
+    # Request field (and, with dashes, CLI flag) that accepts this source's charge.
+    # The API enforces it from here, and a test holds the CLI to the same list.
+    charge_confirmation: str = ""
 
 
 MATERIAL_PROVIDER_REGISTRY = (
     MaterialProviderSpec("pexels", "stock_video", "Pexels", "pexels_api_keys"),
     MaterialProviderSpec("pixabay", "stock_video", "Pixabay", "pixabay_api_keys"),
     MaterialProviderSpec("coverr", "stock_video", "Coverr", "coverr_api_keys"),
-    MaterialProviderSpec("aigei", "stock_video", "Aigei", label_key="Aigei"),
-    MaterialProviderSpec("metaso_minimax", "ai_video", "Metaso · MiniMax H3", label_key="Metaso MiniMax H3", featured=True),
-    MaterialProviderSpec("ofox", "ai_video", "OfoxAI", featured=True),
+    MaterialProviderSpec("aigei", "stock_video", "Aigei", label_key="Aigei",
+                         charge_confirmation="confirm_aigei_charge"),
+    MaterialProviderSpec("metaso_minimax", "ai_video", "Metaso · MiniMax H3", label_key="Metaso MiniMax H3", featured=True,
+                         charge_confirmation="confirm_metaso_minimax_charge"),
+    MaterialProviderSpec("ofox", "ai_video", "OfoxAI", featured=True,
+                         charge_confirmation="confirm_ofox_charge"),
     MaterialProviderSpec(
         "loomloom", "ai_video", "Shengsuan Cloud",
         label_key="Shengsuan Cloud AI Video", cli_supported=False, featured=True,
@@ -28,35 +34,53 @@ MATERIAL_PROVIDER_REGISTRY = (
     MaterialProviderSpec(
         "volcengine_seedance", "ai_video", "Volcengine Ark · Seedance",
         label_key="Volcano Engine Seedance", featured=True,
+        charge_confirmation="confirm_seedance_charge",
     ),
-    MaterialProviderSpec("infistar", "ai_video", "Infistar", label_key="Infistar AI Video"),
-    MaterialProviderSpec("modelflare", "ai_video", "Modelflare", featured=True),
-    MaterialProviderSpec("hiapi", "ai_video", "HiAPI", featured=True),
-    MaterialProviderSpec("jalapeno", "ai_video", "Jalapeno Cloud", featured=True),
-    MaterialProviderSpec("hotapi", "ai_video", "HotAPI", featured=True),
-    MaterialProviderSpec("wavespeed", "ai_video", "WaveSpeed", "wavespeed_api_keys"),
-    MaterialProviderSpec("muapi", "ai_video", "MuAPI"),
-    MaterialProviderSpec("useapi", "ai_video", "useapi.net AI Video", label_key="useapi.net AI Video"),
-    MaterialProviderSpec("yir", "ai_video", "Yir AI Video", label_key="Yir AI Video"),
-    MaterialProviderSpec("pixelrouter", "ai_video", "Pixel Router AI Video", label_key="Pixel Router AI Video"),
-    MaterialProviderSpec("martllm", "ai_video", "MartLLM AI Video", label_key="MartLLM AI Video"),
+    MaterialProviderSpec("infistar", "ai_video", "Infistar", label_key="Infistar AI Video",
+                         charge_confirmation="confirm_infistar_charge"),
+    MaterialProviderSpec("modelflare", "ai_video", "Modelflare", featured=True,
+                         charge_confirmation="confirm_modelflare_charge"),
+    MaterialProviderSpec("hiapi", "ai_video", "HiAPI", featured=True,
+                         charge_confirmation="confirm_hiapi_charge"),
+    MaterialProviderSpec("jalapeno", "ai_video", "Jalapeno Cloud", featured=True,
+                         charge_confirmation="confirm_jalapeno_charge"),
+    MaterialProviderSpec("hotapi", "ai_video", "HotAPI", featured=True,
+                         charge_confirmation="confirm_hotapi_charge"),
+    MaterialProviderSpec("wavespeed", "ai_video", "WaveSpeed", "wavespeed_api_keys",
+                         charge_confirmation="confirm_wavespeed_charge"),
+    MaterialProviderSpec("muapi", "ai_video", "MuAPI",
+                         charge_confirmation="confirm_muapi_charge"),
+    MaterialProviderSpec("useapi", "ai_video", "useapi.net AI Video", label_key="useapi.net AI Video",
+                         charge_confirmation="confirm_useapi_charge"),
+    MaterialProviderSpec("yir", "ai_video", "Yir AI Video", label_key="Yir AI Video",
+                         charge_confirmation="confirm_yir_charge"),
+    MaterialProviderSpec("pixelrouter", "ai_video", "Pixel Router AI Video", label_key="Pixel Router AI Video",
+                         charge_confirmation="confirm_pixelrouter_charge"),
+    MaterialProviderSpec("martllm", "ai_video", "MartLLM AI Video", label_key="MartLLM AI Video",
+                         charge_confirmation="confirm_martllm_charge"),
     MaterialProviderSpec(
         "imagineart", "ai_video", "ImagineArt AI Video", label_key="ImagineArt AI Video",
+        charge_confirmation="confirm_imagineart_charge",
     ),
-    MaterialProviderSpec("loopling", "ai_video", "loopling"),
+    MaterialProviderSpec("loopling", "ai_video", "loopling",
+                         charge_confirmation="confirm_loopling_charge"),
     MaterialProviderSpec(
         "beatapi", "ai_video", "BeatAPI AI Video", label_key="BeatAPI AI Video",
+        charge_confirmation="confirm_beatapi_charge",
     ),
     MaterialProviderSpec(
         "studiorouter", "ai_video", "Studio Router AI Video", label_key="Studio Router AI Video",
+        charge_confirmation="confirm_studiorouter_charge",
     ),
     MaterialProviderSpec(
         "openai_image", "ai_image", "OpenAI-compatible Image API",
         label_key="OpenAI Compatible Text-to-Image",
     ),
     MaterialProviderSpec("codex_image", "ai_image", "OpenAI Codex Images", label_key="codex.image.label"),
-    MaterialProviderSpec("useapi_image", "ai_image", "useapi.net AI Image", label_key="useapi.net AI Image"),
-    MaterialProviderSpec("clipcloud_image", "ai_image", "ClipCloud AI Images", label_key="ClipCloud AI Images"),
+    MaterialProviderSpec("useapi_image", "ai_image", "useapi.net AI Image", label_key="useapi.net AI Image",
+                         charge_confirmation="confirm_useapi_charge"),
+    MaterialProviderSpec("clipcloud_image", "ai_image", "ClipCloud AI Images", label_key="ClipCloud AI Images",
+                         charge_confirmation="confirm_clipcloud_charge"),
     MaterialProviderSpec("local", "local", "Local Files", label_key="Local file"),
 )
 
